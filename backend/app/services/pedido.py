@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from ..models.cliente import Cliente
 from ..models.produto import Produto, PedidoAvulso, ItemPedidoAvulso
+from .cliente import identificar_cliente
 from .cronograma import (
     Lote,
     calcular_data_entrega,
@@ -27,12 +28,6 @@ VALOR_FRETE = Decimal("10.00")
 
 class PedidoError(Exception):
     """Base das excecoes de dominio do modulo de pedidos avulsos."""
-
-
-class PedidoClienteNaoEncontradoError(PedidoError):
-    def __init__(self, cliente_id: int):
-        super().__init__(cliente_id)
-        self.cliente_id = cliente_id
 
 
 class PedidoProdutoNaoEncontradoError(PedidoError):
@@ -111,28 +106,21 @@ class ResultadoPedido:
     valor_total: Decimal
 
 
-def criar_pedido_avulso(db: Session, cliente_id: int, itens: list) -> ResultadoPedido:
-    # Valida o cliente antes de gravar: sem isso, o erro so apareceria
-    # no commit (violacao de FK) e viraria HTTP 500.
-    cliente = db.get(Cliente, cliente_id)
-    if cliente is None:
-        raise PedidoClienteNaoEncontradoError(cliente_id)
-
+def criar_pedido_avulso(db: Session, dados_cliente, itens: list) -> ResultadoPedido:
+    """dados_cliente: nome, whatsapp (so digitos), rua, numero, bairro
+    (validados no schema)."""
     # O cronograma calcula a previsao de entrega exibida ao cliente.
     data_entrega_prevista = calcular_data_entrega_pedido()
-
-    pedido = PedidoAvulso(
-        cliente_id=cliente_id,
-        valor_frete=VALOR_FRETE,
-        status_pagamento=STATUS_PAGAMENTO_PENDENTE,
-    )
 
     # Pedido avulso segue o mesmo cardapio das assinaturas: so produtos
     # ativos e do ciclo atual.
     ciclo_atual = obter_ciclo_cardapio_atual()
 
     valor_total = VALOR_FRETE
+    itens_pedido = []
 
+    # 1) Valida todos os itens ANTES de mexer no cliente: item invalido
+    #    recusa o pedido inteiro e nada e gravado.
     for item in itens:
         produto = db.get(Produto, item.produto_id)
         if produto is None:
@@ -143,7 +131,7 @@ def criar_pedido_avulso(db: Session, cliente_id: int, itens: list) -> ResultadoP
 
         # O preco e copiado para o item: mudar o preco do produto depois
         # nao altera o valor deste pedido.
-        pedido.itens.append(
+        itens_pedido.append(
             ItemPedidoAvulso(
                 produto_id=item.produto_id,
                 quantidade=item.quantidade,
@@ -152,7 +140,24 @@ def criar_pedido_avulso(db: Session, cliente_id: int, itens: list) -> ResultadoP
         )
         valor_total += produto.preco * item.quantidade
 
-    # Um unico commit: pedido e itens sao gravados juntos.
+    # 2) Cliente pelo WhatsApp: cadastra ou atualiza o endereco.
+    cliente = identificar_cliente(
+        db,
+        nome=dados_cliente.nome,
+        whatsapp=dados_cliente.whatsapp,
+        rua=dados_cliente.rua,
+        numero=dados_cliente.numero,
+        bairro=dados_cliente.bairro,
+    )
+
+    pedido = PedidoAvulso(
+        cliente=cliente,
+        valor_frete=VALOR_FRETE,
+        status_pagamento=STATUS_PAGAMENTO_PENDENTE,
+        itens=itens_pedido,
+    )
+
+    # Um unico commit: cliente, pedido e itens sao gravados juntos.
     db.add(pedido)
     db.commit()
     db.refresh(pedido)
