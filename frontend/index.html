@@ -16,11 +16,77 @@
     <!-- Preenchido pelo app.js com o prazo do lote aberto. -->
     <p id="prazo" class="prazo" hidden></p>
 
-    <!-- Carregando / erro / cardápio vazio. -->
-    <p id="mensagem" class="mensagem">Carregando o cardápio...</p>
+    <!-- Tela 1: cardápio + carrinho. -->
+    <div id="tela-cardapio">
+      <p id="aviso-desconto" class="aviso-desconto" hidden></p>
 
-    <ul id="cardapio" class="cardapio"></ul>
+      <!-- Carregando / erro / cardápio vazio. -->
+      <p id="mensagem" class="mensagem">Carregando o cardápio...</p>
+
+      <ul id="cardapio" class="cardapio"></ul>
+    </div>
+
+    <!-- Tela 2: resumo + dados do cliente + enviar. -->
+    <section id="tela-finalizar" class="painel" hidden>
+      <h2>Seu pedido</h2>
+
+      <ul id="resumo-itens" class="resumo-itens"></ul>
+      <div id="resumo-valores" class="resumo-valores"></div>
+
+      <form id="form-pedido" class="formulario">
+        <h2>Seus dados para entrega</h2>
+
+        <label class="campo">
+          Nome
+          <input name="nome" type="text" autocomplete="name" maxlength="100" required>
+        </label>
+
+        <label class="campo">
+          WhatsApp (com DDD)
+          <input name="whatsapp" type="tel" inputmode="tel" autocomplete="tel"
+                 placeholder="(51) 99999-0000" maxlength="20" required>
+        </label>
+
+        <label class="campo">
+          Rua
+          <input name="rua" type="text" autocomplete="address-line1" maxlength="150" required>
+        </label>
+
+        <div class="campos-linha">
+          <label class="campo campo-numero">
+            Número
+            <input name="numero" type="text" maxlength="20" required>
+          </label>
+
+          <label class="campo">
+            Bairro
+            <input name="bairro" type="text" maxlength="50" required>
+          </label>
+        </div>
+
+        <p id="erro-envio" class="erro-envio" role="alert" hidden></p>
+
+        <button id="botao-enviar" type="submit" class="botao botao-principal">Enviar pedido</button>
+        <button id="botao-voltar" type="button" class="botao botao-secundario">Voltar ao cardápio</button>
+      </form>
+    </section>
+
+    <!-- Tela 3: pedido recebido. -->
+    <section id="tela-sucesso" class="painel" hidden>
+      <h2>Pedido recebido!</h2>
+      <p id="sucesso-texto" class="sucesso-texto"></p>
+      <button id="botao-novo-pedido" type="button" class="botao botao-secundario">Fazer outro pedido</button>
+    </section>
   </main>
+
+  <!-- Barra fixa do carrinho (só na tela do cardápio, com itens). -->
+  <div id="barra-carrinho" class="barra-carrinho" hidden>
+    <div class="barra-info">
+      <strong id="barra-resumo"></strong>
+      <span id="barra-desconto" class="barra-desconto"></span>
+    </div>
+    <button id="botao-fazer-pedido" type="button" class="botao botao-principal">Fazer pedido</button>
+  </div>
 
   <script src="app.js"></script>
 </body>
