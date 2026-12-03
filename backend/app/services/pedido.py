@@ -1,13 +1,19 @@
+from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
 from ..models.cliente import Cliente
 from ..models.produto import Produto, PedidoAvulso, ItemPedidoAvulso
 from .cronograma import (
+    Lote,
+    calcular_data_entrega,
     calcular_data_entrega_pedido,
+    lote_aberto_atual,
+    lote_da_entrega,
     obter_ciclo_cardapio_atual,
     obter_data_atual_br,
 )
@@ -278,3 +284,141 @@ def desfazer_entrega_pedido(db: Session, pedido_id: int) -> PedidoDetalhe:
     pedido.entregue_em = None
     db.commit()
     return _montar_detalhe(pedido)
+
+
+SITUACAO_LOTE_ABERTO = "Aberto"
+SITUACAO_LOTE_FECHADO = "Fechado"
+
+
+@dataclass
+class ProdutoProducao:
+    """Marmitas de um produto no lote (quantidades, nao pedidos)."""
+    produto_id: int
+    produto_nome: str
+    pagas: int = 0
+    pendentes: int = 0
+
+    @property
+    def total(self) -> int:
+        return self.pagas + self.pendentes
+
+
+@dataclass
+class ResumoLote:
+    """Contagem de pedidos (nao de marmitas) do lote."""
+    pedidos: int
+    pagos: int
+    pendentes: int
+    entregues: int
+
+
+@dataclass
+class PedidoDoLote:
+    pedido_id: int
+    cliente_nome: str
+    status_pagamento: str
+    entregue_em: datetime | None
+
+
+@dataclass
+class LoteProducao:
+    data_entrega: date
+    pedidos_de: date
+    pedidos_ate: date
+    situacao: str
+    resumo: ResumoLote
+    produtos: list[ProdutoProducao]
+    pedidos: list[PedidoDoLote]
+
+
+def _montar_lote(lote: Lote, situacao: str, pedidos: list[PedidoAvulso]) -> LoteProducao:
+    # Soma as marmitas por produto, separando pagas e pendentes.
+    produtos: dict[int, ProdutoProducao] = {}
+    for pedido in pedidos:
+        for item in pedido.itens:
+            produto = produtos.setdefault(
+                item.produto_id,
+                ProdutoProducao(produto_id=item.produto_id, produto_nome=item.produto.nome),
+            )
+            if pedido.status_pagamento == STATUS_PAGAMENTO_PAGO:
+                produto.pagas += item.quantidade
+            else:
+                produto.pendentes += item.quantidade
+
+    return LoteProducao(
+        data_entrega=lote.data_entrega,
+        pedidos_de=lote.inicio.date(),
+        pedidos_ate=lote.ultimo_dia,
+        situacao=situacao,
+        resumo=ResumoLote(
+            pedidos=len(pedidos),
+            pagos=sum(1 for p in pedidos if p.status_pagamento == STATUS_PAGAMENTO_PAGO),
+            pendentes=sum(1 for p in pedidos if p.status_pagamento == STATUS_PAGAMENTO_PENDENTE),
+            entregues=sum(1 for p in pedidos if p.entregue_em is not None),
+        ),
+        produtos=sorted(produtos.values(), key=lambda p: p.produto_nome),
+        pedidos=[
+            PedidoDoLote(
+                pedido_id=p.id,
+                cliente_nome=p.cliente.nome,
+                status_pagamento=p.status_pagamento,
+                entregue_em=p.entregue_em,
+            )
+            for p in pedidos
+        ],
+    )
+
+
+def listar_producao(db: Session) -> list[LoteProducao]:
+    """Somente leitura (regra 10): o lote aberto e os lotes fechados ainda nao
+    concluidos (algum pedido nao cancelado falta pagar ou entregar), do mais
+    antigo para o mais novo. Cancelados nao entram em nada."""
+    lote_aberto = lote_aberto_atual()
+
+    # 1) Quais lotes fechados tem pendencia: pedidos antes do lote aberto,
+    #    nao cancelados, que ainda nao estao Pagos E entregues.
+    pendencias = (
+        db.query(PedidoAvulso.data_pedido)
+        .filter(
+            PedidoAvulso.data_pedido < lote_aberto.inicio,
+            PedidoAvulso.status_pagamento != STATUS_PAGAMENTO_CANCELADO,
+            or_(
+                PedidoAvulso.status_pagamento != STATUS_PAGAMENTO_PAGO,
+                PedidoAvulso.entregue_em.is_(None),
+            ),
+        )
+        .all()
+    )
+    entregas = {calcular_data_entrega(data_pedido) for (data_pedido,) in pendencias}
+    entregas.add(lote_aberto.data_entrega)
+    lotes = [lote_da_entrega(entrega) for entrega in sorted(entregas)]
+
+    # 2) Todos os pedidos nao cancelados do lote mais antigo ate o aberto,
+    #    numa consulta so; cada pedido vai para o lote da sua data de entrega
+    #    (a mesma regra do POST /pedidos).
+    pedidos = (
+        db.query(PedidoAvulso)
+        .options(
+            selectinload(PedidoAvulso.cliente),
+            selectinload(PedidoAvulso.itens).selectinload(ItemPedidoAvulso.produto),
+        )
+        .filter(
+            PedidoAvulso.data_pedido >= lotes[0].inicio,
+            PedidoAvulso.data_pedido < lote_aberto.fim,
+            PedidoAvulso.status_pagamento != STATUS_PAGAMENTO_CANCELADO,
+        )
+        .order_by(PedidoAvulso.data_pedido.asc(), PedidoAvulso.id.asc())
+        .all()
+    )
+    pedidos_por_entrega: dict[date, list[PedidoAvulso]] = defaultdict(list)
+    for pedido in pedidos:
+        pedidos_por_entrega[calcular_data_entrega(pedido.data_pedido)].append(pedido)
+
+    return [
+        _montar_lote(
+            lote,
+            SITUACAO_LOTE_ABERTO if lote == lote_aberto else SITUACAO_LOTE_FECHADO,
+            pedidos_por_entrega[lote.data_entrega],
+        )
+        for lote in lotes
+    ]
