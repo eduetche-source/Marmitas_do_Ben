@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
 import pytz
 
 # Configura o fuso horário oficial para evitar problemas em servidores na nuvem
@@ -29,23 +30,58 @@ def obter_ciclo_cardapio_atual() -> int:
     # Se a semana calculada for ímpar, retorna Ciclo 1. Se for par, retorna Ciclo 2.
     return 1 if semana_do_ano % 2 != 0 else 2
 
-def calcular_data_entrega_pedido() -> datetime:
+def calcular_data_entrega(momento: datetime) -> date:
     """
-    Calcula a data da entrega (Segunda-feira) com base na regra:
+    Segunda-feira de entrega de um pedido feito em `momento` (horario de Brasilia):
     - Pedidos de Segunda a Quinta -> Entrega na Segunda-feira da semana QUE VEM.
     - Pedidos de Sexta a Domingo -> Entrega na Segunda-feira da OUTRA semana.
+    Serve para "agora" (POST /pedidos) e para pedidos ja gravados (data_pedido),
+    assim os dois nunca discordam.
     """
-    agora = obter_data_atual_br()
-    dia_da_semana = agora.weekday()
-    
+    dia_da_semana = momento.weekday()
+
     if dia_da_semana <= 3:
-        # Se for de Segunda a Quinta, entrega na segunda da próxima semana
+        # Se for de Segunda a Quinta, entrega na segunda da proxima semana
         dias_ate_entrega = 7 - dia_da_semana
     else:
         # Se for de Sexta a Domingo, pula uma segunda e entrega na outra
         dias_ate_entrega = (7 - dia_da_semana) + 7
-        
-    data_entrega = agora + timedelta(days=dias_ate_entrega)
-    
-    # Retorna apenas o dia (zerando hora, minuto e segundo)
-    return data_entrega.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    return (momento + timedelta(days=dias_ate_entrega)).date()
+
+def calcular_data_entrega_pedido() -> datetime:
+    """Data da entrega de um pedido feito agora (meia-noite, fuso de Brasilia)."""
+    data_entrega = calcular_data_entrega(obter_data_atual_br())
+    return BR_TIMEZONE.localize(datetime.combine(data_entrega, time.min))
+
+
+@dataclass(frozen=True)
+class Lote:
+    """
+    Lote de producao: pedidos de sexta 00:00 ate quinta 23:59, entregues na
+    segunda seguinte. Calculado pelas datas (nao e tabela no banco).
+    inicio/fim sao sem fuso, no horario de Brasilia, como data_pedido no banco.
+    """
+    data_entrega: date
+    inicio: datetime  # sexta 00:00 (entra no lote)
+    fim: datetime     # sexta seguinte 00:00 (NAO entra: data_pedido < fim)
+
+    @property
+    def ultimo_dia(self) -> date:
+        """Quinta-feira, ultimo dia de pedidos (para exibir)."""
+        return (self.fim - timedelta(days=1)).date()
+
+def lote_da_entrega(data_entrega: date) -> Lote:
+    """Lote entregue na segunda `data_entrega`."""
+    if data_entrega.weekday() != 0:
+        raise ValueError(f"Entrega precisa ser segunda-feira: {data_entrega}")
+
+    # Pedidos de sex a dom de 10 a 8 dias antes e de seg a qui de 7 a 4 dias
+    # antes vao para esta segunda (ver calcular_data_entrega).
+    inicio = datetime.combine(data_entrega - timedelta(days=10), time.min)
+    fim = datetime.combine(data_entrega - timedelta(days=3), time.min)
+    return Lote(data_entrega=data_entrega, inicio=inicio, fim=fim)
+
+def lote_aberto_atual() -> Lote:
+    """Lote que esta recebendo pedidos agora (fecha na proxima quinta 23:59)."""
+    return lote_da_entrega(calcular_data_entrega(obter_data_atual_br()))
