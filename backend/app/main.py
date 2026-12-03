@@ -16,7 +16,7 @@ from .models.assinatura import (
     EscolhaAssinante,
 )
 
-from .schemas.pedido import PedidoCreateSchema, PedidoDetalheSchema
+from .schemas.pedido import PedidoCreateSchema, PedidoDetalheSchema, LoteProducaoSchema
 
 from .schemas.assinatura import (
     AssinaturaCreateSchema,
@@ -67,6 +67,7 @@ from .services.pedido import (
     PedidoCanceladoError,
     PedidoJaEntregueError,
     PedidoNaoEntregueError,
+    listar_producao,
 )
 
 app = FastAPI(title="Marmitas do Ben API")
@@ -163,6 +164,13 @@ def criar_desfazer_entrega(pedido_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail=f"Pedido com ID {pedido_id} não encontrado.")
     except PedidoNaoEntregueError:
         raise HTTPException(status_code=409, detail="O pedido não está marcado como entregue.")
+
+
+# Rota de ADMIN (ainda sem login): mostra nome dos clientes.
+# Lote aberto + lotes fechados ainda não concluídos (regra 10).
+@app.get("/producao-da-semana", response_model=list[LoteProducaoSchema])
+def obter_producao_da_semana(db: Session = Depends(get_db)):
+    return listar_producao(db)
 
 
 @app.post("/assinaturas", status_code=201, response_model=AssinaturaResponseSchema)
