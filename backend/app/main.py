@@ -1,4 +1,7 @@
+from pathlib import Path
+
 from fastapi import FastAPI, Depends, HTTPException
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from .database import get_db
@@ -31,6 +34,7 @@ from .schemas.assinatura import (
 from .services.cronograma import (
     obter_ciclo_cardapio_atual,
     calcular_data_entrega_pedido,
+    lote_aberto_atual,
 )
 
 from .services.assinatura import (
@@ -88,8 +92,14 @@ def listar_marmitas_ativas(db: Session = Depends(get_db)):
         Produto.ciclo_cardapio == ciclo_ativo
     ).all()
 
+    # Prazo do lote aberto (regra 10), para o site mostrar
+    # "Pedidos até quinta ... · Entrega segunda ...".
+    lote = lote_aberto_atual()
+
     return {
         "ciclo_vendas_atual": ciclo_ativo,
+        "pedidos_ate": lote.ultimo_dia.isoformat(),
+        "data_entrega": lote.data_entrega.isoformat(),
         "total_produtos": len(marmitas),
         "produtos": marmitas
     }
@@ -295,3 +305,10 @@ def criar_cancelamento_compra(cliente_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Este cliente não possui assinatura.")
     except SemCompraPendenteError:
         raise HTTPException(status_code=409, detail="Não há compra aguardando pagamento.")
+
+
+# Site do cliente (pasta frontend/ na raiz do projeto): HTML + CSS + JS simples,
+# servido na mesma origem da API (sem CORS). Fica no fim para não esconder
+# nenhuma rota da API.
+PASTA_FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
+app.mount("/site", StaticFiles(directory=PASTA_FRONTEND, html=True), name="site")
