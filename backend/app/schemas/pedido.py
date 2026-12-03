@@ -1,6 +1,6 @@
 from pydantic import BaseModel, ConfigDict
 from typing import List, Optional
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 class ItemPedidoSchema(BaseModel):
@@ -43,3 +43,47 @@ class PedidoDetalheSchema(BaseModel):
     itens: List[ItemPedidoDetalheSchema]
     valor_frete: Decimal
     valor_total: Decimal
+
+
+# Saida da rota de admin GET /producao-da-semana (regra 10: lotes).
+
+class ProdutoProducaoSchema(BaseModel):
+    """Marmitas de um produto no lote (quantidades)."""
+    model_config = ConfigDict(from_attributes=True)
+
+    produto_id: int
+    produto_nome: str
+    pagas: int
+    pendentes: int
+    total: int
+
+
+class ResumoLoteSchema(BaseModel):
+    """Contagem de pedidos do lote."""
+    model_config = ConfigDict(from_attributes=True)
+
+    pedidos: int
+    pagos: int
+    pendentes: int
+    entregues: int
+
+
+class PedidoDoLoteSchema(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    pedido_id: int
+    cliente_nome: str
+    status_pagamento: str
+    entregue_em: Optional[datetime] = None
+
+
+class LoteProducaoSchema(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    data_entrega: date
+    pedidos_de: date
+    pedidos_ate: date
+    situacao: str
+    resumo: ResumoLoteSchema
+    produtos: List[ProdutoProducaoSchema]
+    pedidos: List[PedidoDoLoteSchema]
