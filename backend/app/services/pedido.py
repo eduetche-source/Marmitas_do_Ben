@@ -86,6 +86,24 @@ class PedidoNaoEntregueError(PedidoError):
         self.pedido_id = pedido_id
 
 
+class PedidoNaoPagoError(PedidoError):
+    """Nao ha pagamento para desfazer."""
+
+    def __init__(self, pedido_id: int, status_atual: str):
+        super().__init__(pedido_id, status_atual)
+        self.pedido_id = pedido_id
+        self.status_atual = status_atual
+
+
+class PedidoNaoCanceladoError(PedidoError):
+    """So pedido cancelado pode ser reaberto."""
+
+    def __init__(self, pedido_id: int, status_atual: str):
+        super().__init__(pedido_id, status_atual)
+        self.pedido_id = pedido_id
+        self.status_atual = status_atual
+
+
 @dataclass
 class ResultadoPedido:
     pedido: PedidoAvulso
@@ -282,6 +300,32 @@ def desfazer_entrega_pedido(db: Session, pedido_id: int) -> PedidoDetalhe:
         raise PedidoNaoEntregueError(pedido_id)
 
     pedido.entregue_em = None
+    db.commit()
+    return _montar_detalhe(pedido)
+
+
+def desfazer_pagamento_pedido(db: Session, pedido_id: int) -> PedidoDetalhe:
+    # Regra 9: desfaz um "confirmar pagamento" (Pago -> Pendente).
+    # A entrega nao muda: entregue e Pendente e um estado valido.
+    pedido = _buscar_pedido_travado(db, pedido_id)
+
+    if pedido.status_pagamento != STATUS_PAGAMENTO_PAGO:
+        raise PedidoNaoPagoError(pedido_id, pedido.status_pagamento)
+
+    pedido.status_pagamento = STATUS_PAGAMENTO_PENDENTE
+    db.commit()
+    return _montar_detalhe(pedido)
+
+
+def reabrir_pedido(db: Session, pedido_id: int) -> PedidoDetalhe:
+    # Regra 9: desfaz um "cancelar" (Cancelado -> Pendente). O pedido volta
+    # para a producao, no lote da sua data (cancelado nunca esta entregue).
+    pedido = _buscar_pedido_travado(db, pedido_id)
+
+    if pedido.status_pagamento != STATUS_PAGAMENTO_CANCELADO:
+        raise PedidoNaoCanceladoError(pedido_id, pedido.status_pagamento)
+
+    pedido.status_pagamento = STATUS_PAGAMENTO_PENDENTE
     db.commit()
     return _montar_detalhe(pedido)
 
