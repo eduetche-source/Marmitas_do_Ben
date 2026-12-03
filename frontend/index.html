@@ -75,6 +75,13 @@
     <section id="tela-sucesso" class="painel" hidden>
       <h2>Pedido recebido!</h2>
       <p id="sucesso-texto" class="sucesso-texto"></p>
+
+      <!-- Só aparece se a loja configurou o WHATSAPP_LOJA no .env. -->
+      <div id="sucesso-whatsapp" hidden>
+        <p class="sucesso-instrucao">Para confirmar e combinar o pagamento, envie o pedido pelo nosso WhatsApp:</p>
+        <a id="botao-whatsapp" class="botao botao-whatsapp" target="_blank" rel="noopener">Enviar pedido pelo WhatsApp</a>
+      </div>
+
       <button id="botao-novo-pedido" type="button" class="botao botao-secundario">Fazer outro pedido</button>
     </section>
   </main>

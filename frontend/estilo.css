@@ -356,6 +356,24 @@ body.com-barra .conteudo {
   font-size: 1.05rem;
 }
 
+.sucesso-instrucao {
+  margin: 0 0 10px;
+}
+
+/* Verde escuro (o verde claro do WhatsApp fica ilegível com texto branco). */
+.botao-whatsapp {
+  display: block;
+  margin-bottom: 12px;
+  text-align: center;
+  text-decoration: none;
+  background: #128c4a;
+  color: #ffffff;
+}
+
+.botao-whatsapp:hover {
+  background: #0e6e3a;
+}
+
 /* Telas maiores: dois cartões por linha. */
 @media (min-width: 600px) {
   .cardapio {

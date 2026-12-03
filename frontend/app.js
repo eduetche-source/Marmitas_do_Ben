@@ -357,9 +357,15 @@ async function enviarPedido(evento) {
       return;
     }
 
+    // Guarda os itens antes de limpar o carrinho: vão na mensagem do WhatsApp.
+    const itensEnviados = [...estado.carrinho].map(([produtoId, quantidade]) => ({
+      nome: estado.produtosPorId.get(produtoId).nome,
+      quantidade,
+    }));
+
     salvarCliente(cliente);
     estado.carrinho.clear();
-    mostrarSucesso(corpo);
+    mostrarSucesso(corpo, itensEnviados, cliente);
   } catch (erro) {
     console.error("Erro ao enviar o pedido:", erro);
     mostrarErroEnvio("Não foi possível enviar o pedido. Verifique sua internet e tente de novo.");
@@ -371,11 +377,32 @@ async function enviarPedido(evento) {
 
 // ---------- Tela 3: sucesso ----------
 
-function mostrarSucesso(pedido) {
+// Mensagem pronta para o cliente mandar ao WhatsApp da loja.
+function mensagemWhatsApp(pedido, itens, cliente) {
+  return [
+    `Olá! Fiz o pedido nº ${pedido.pedido_id} pelo site:`,
+    ...itens.map((item) => `${item.quantidade}x ${item.nome}`),
+    `Total: ${formatarCentavos(centavos(pedido.valor_total))}`,
+    `Entrega: ${formatarDia(pedido.data_entrega_prevista)}`,
+    `Nome: ${cliente.nome}`,
+    `Endereço: ${cliente.rua}, ${cliente.numero} - ${cliente.bairro}`,
+  ].join("\n");
+}
+
+function mostrarSucesso(pedido, itens, cliente) {
   // Total e data vêm da API (o que foi gravado), não da prévia.
   elemento("sucesso-texto").textContent =
     `Pedido nº ${pedido.pedido_id} · Total ${formatarCentavos(centavos(pedido.valor_total))} · ` +
     `Entrega ${formatarDia(pedido.data_entrega_prevista)}.`;
+
+  // Botão do WhatsApp só se a loja configurou o número (WHATSAPP_LOJA no .env).
+  const numeroLoja = estado.cardapio.whatsapp_loja;
+  elemento("sucesso-whatsapp").hidden = !numeroLoja;
+  if (numeroLoja) {
+    const texto = encodeURIComponent(mensagemWhatsApp(pedido, itens, cliente));
+    elemento("botao-whatsapp").href = `https://wa.me/${numeroLoja}?text=${texto}`;
+  }
+
   mostrarTela("sucesso");
 }
 
