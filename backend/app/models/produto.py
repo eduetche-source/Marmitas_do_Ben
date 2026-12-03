@@ -91,6 +91,13 @@ class PedidoAvulso(Base):
         default="Pendente",
     )
 
+    # Quando o pedido foi entregue; vazio = ainda nao entregue
+    # (database/005_entrega_pedidos.sql).
+    entregue_em = Column(
+        DateTime,
+        nullable=True,
+    )
+
     # Cliente que realizou o pedido.
     cliente = relationship(
         "Cliente",
