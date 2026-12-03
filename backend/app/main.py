@@ -5,6 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from .database import get_db
+from .config import WHATSAPP_LOJA
 
 # Importa todos os models para que o SQLAlchemy registre
 # os relacionamentos corretamente.
@@ -110,6 +111,8 @@ def listar_marmitas_ativas(db: Session = Depends(get_db)):
             "quantidade_minima": QUANTIDADE_MINIMA_DESCONTO,
             "percentual": percentual_desconto(),
         },
+        # Para o botao do WhatsApp no fim do pedido (null = sem botao).
+        "whatsapp_loja": WHATSAPP_LOJA or None,
         "total_produtos": len(marmitas),
         "produtos": [
             {
