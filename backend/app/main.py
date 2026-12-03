@@ -68,6 +68,10 @@ from .services.pedido import (
     PedidoJaEntregueError,
     PedidoNaoEntregueError,
     listar_producao,
+    desfazer_pagamento_pedido,
+    reabrir_pedido,
+    PedidoNaoPagoError,
+    PedidoNaoCanceladoError,
 )
 
 app = FastAPI(title="Marmitas do Ben API")
@@ -164,6 +168,28 @@ def criar_desfazer_entrega(pedido_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail=f"Pedido com ID {pedido_id} não encontrado.")
     except PedidoNaoEntregueError:
         raise HTTPException(status_code=409, detail="O pedido não está marcado como entregue.")
+
+
+# Rota de ADMIN (ainda sem login). Desfaz confirmar-pagamento (regra 9).
+@app.post("/pedidos/{pedido_id}/desfazer-pagamento", response_model=PedidoDetalheSchema)
+def criar_desfazer_pagamento_pedido(pedido_id: int, db: Session = Depends(get_db)):
+    try:
+        return desfazer_pagamento_pedido(db, pedido_id)
+    except PedidoNaoEncontradoError:
+        raise HTTPException(status_code=404, detail=f"Pedido com ID {pedido_id} não encontrado.")
+    except PedidoNaoPagoError as erro:
+        raise HTTPException(status_code=409, detail=f"O pedido não está pago (status atual: {erro.status_atual}).")
+
+
+# Rota de ADMIN (ainda sem login). Desfaz cancelar (regra 9).
+@app.post("/pedidos/{pedido_id}/reabrir", response_model=PedidoDetalheSchema)
+def criar_reabertura_pedido(pedido_id: int, db: Session = Depends(get_db)):
+    try:
+        return reabrir_pedido(db, pedido_id)
+    except PedidoNaoEncontradoError:
+        raise HTTPException(status_code=404, detail=f"Pedido com ID {pedido_id} não encontrado.")
+    except PedidoNaoCanceladoError as erro:
+        raise HTTPException(status_code=409, detail=f"Só pedido cancelado pode ser reaberto (status atual: {erro.status_atual}).")
 
 
 # Rota de ADMIN (ainda sem login): mostra nome dos clientes.
