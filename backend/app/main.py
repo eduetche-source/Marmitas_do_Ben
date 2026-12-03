@@ -58,6 +58,10 @@ from .services.assinatura import (
 
 from .services.pedido import (
     criar_pedido_avulso,
+    VALOR_FRETE,
+    QUANTIDADE_MINIMA_DESCONTO,
+    preco_com_desconto,
+    percentual_desconto,
     PedidoProdutoNaoEncontradoError,
     PedidoProdutoForaDoCicloError,
     listar_pedidos_pendentes,
@@ -100,8 +104,25 @@ def listar_marmitas_ativas(db: Session = Depends(get_db)):
         "ciclo_vendas_atual": ciclo_ativo,
         "pedidos_ate": lote.ultimo_dia.isoformat(),
         "data_entrega": lote.data_entrega.isoformat(),
+        # Frete e desconto vem do service: o site so exibe, nao repete regra.
+        "valor_frete": VALOR_FRETE,
+        "desconto": {
+            "quantidade_minima": QUANTIDADE_MINIMA_DESCONTO,
+            "percentual": percentual_desconto(),
+        },
         "total_produtos": len(marmitas),
-        "produtos": marmitas
+        "produtos": [
+            {
+                "id": marmita.id,
+                "nome": marmita.nome,
+                "descricao": marmita.descricao,
+                "preco": marmita.preco,
+                "preco_com_desconto": preco_com_desconto(marmita.preco),
+                "ativo": marmita.ativo,
+                "ciclo_cardapio": marmita.ciclo_cardapio,
+            }
+            for marmita in marmitas
+        ],
     }
 
 @app.post("/pedidos", status_code=201)
