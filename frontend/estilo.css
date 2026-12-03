@@ -1,0 +1,110 @@
+/* Site do cliente: pensado primeiro para celular. */
+
+:root {
+  --cor-fundo: #faf6f0;
+  --cor-cartao: #ffffff;
+  --cor-texto: #2b2420;
+  --cor-texto-suave: #6b5f57;
+  --cor-destaque: #b5532a;
+  --cor-destaque-fundo: #fbe9df;
+  --cor-borda: #eadfd4;
+  --cor-erro: #a12a2a;
+  --raio: 12px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--cor-fundo);
+  color: var(--cor-texto);
+  line-height: 1.45;
+}
+
+.topo {
+  background: var(--cor-destaque);
+  color: #ffffff;
+  padding: 24px 16px 20px;
+  text-align: center;
+}
+
+.topo h1 {
+  margin: 0;
+  font-size: 1.6rem;
+}
+
+.subtitulo {
+  margin: 4px 0 0;
+  opacity: 0.9;
+}
+
+.conteudo {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+.prazo {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border-radius: var(--raio);
+  background: var(--cor-destaque-fundo);
+  color: var(--cor-destaque);
+  font-weight: 600;
+  text-align: center;
+}
+
+.prazo-parte {
+  white-space: nowrap;
+}
+
+.mensagem {
+  text-align: center;
+  color: var(--cor-texto-suave);
+}
+
+.mensagem.erro {
+  color: var(--cor-erro);
+}
+
+.cardapio {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.marmita {
+  background: var(--cor-cartao);
+  border: 1px solid var(--cor-borda);
+  border-radius: var(--raio);
+  padding: 14px 16px;
+}
+
+.marmita-nome {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.marmita-descricao {
+  margin: 4px 0 0;
+  color: var(--cor-texto-suave);
+}
+
+.marmita-preco {
+  margin: 10px 0 0;
+  font-weight: 700;
+  font-size: 1.15rem;
+  color: var(--cor-destaque);
+}
+
+/* Telas maiores: dois cartões por linha. */
+@media (min-width: 600px) {
+  .cardapio {
+    grid-template-columns: 1fr 1fr;
+  }
+}

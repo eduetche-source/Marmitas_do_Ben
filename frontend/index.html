@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Marmitas do Ben</title>
+  <link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+  <header class="topo">
+    <h1>Marmitas do Ben</h1>
+    <p class="subtitulo">Cardápio da semana</p>
+  </header>
+
+  <main class="conteudo">
+    <!-- Preenchido pelo app.js com o prazo do lote aberto. -->
+    <p id="prazo" class="prazo" hidden></p>
+
+    <!-- Carregando / erro / cardápio vazio. -->
+    <p id="mensagem" class="mensagem">Carregando o cardápio...</p>
+
+    <ul id="cardapio" class="cardapio"></ul>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
