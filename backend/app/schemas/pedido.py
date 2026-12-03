@@ -1,15 +1,44 @@
-from pydantic import BaseModel, ConfigDict
+import re
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing import List, Optional
 from datetime import date, datetime
 from decimal import Decimal
 
 class ItemPedidoSchema(BaseModel):
     produto_id: int
-    quantidade: int
+    quantidade: int = Field(ge=1)
+
+
+class ClientePedidoSchema(BaseModel):
+    """Dados que o cliente digita no site ao fazer o pedido (sem login).
+    O cliente e identificado pelo WhatsApp (services/cliente.py)."""
+
+    nome: str = Field(min_length=1, max_length=100)
+    whatsapp: str
+    rua: str = Field(min_length=1, max_length=150)
+    numero: str = Field(min_length=1, max_length=20)
+    bairro: str = Field(min_length=1, max_length=50)
+
+    @field_validator("nome", "rua", "numero", "bairro", mode="before")
+    @classmethod
+    def tirar_espacos(cls, valor):
+        # "  " vira "" e e recusado pelo min_length.
+        return valor.strip() if isinstance(valor, str) else valor
+
+    @field_validator("whatsapp")
+    @classmethod
+    def normalizar_whatsapp(cls, valor: str) -> str:
+        # Guarda so os digitos: "(51) 99999-0000" e "51999990000" sao a mesma pessoa.
+        digitos = re.sub(r"\D", "", valor)
+        if not 10 <= len(digitos) <= 13:
+            raise ValueError("WhatsApp deve ter de 10 a 13 digitos, com DDD.")
+        return digitos
+
 
 class PedidoCreateSchema(BaseModel):
-    cliente_id: int
-    itens: List[ItemPedidoSchema]
+    cliente: ClientePedidoSchema
+    itens: List[ItemPedidoSchema] = Field(min_length=1)
 
 
 # Saida das rotas de admin: GET /pedidos-pendentes, confirmar pagamento,
