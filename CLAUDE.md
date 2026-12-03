@@ -38,7 +38,8 @@ Atue como Software Architect + Technical Mentor. Estou aprendendo arquitetura en
   ```
 - O Uvicorn ocupa o terminal; uso um segundo terminal para Git etc. Nele é preciso ativar o venv antes de `python -c ...` (senão "No module named 'fastapi'"). `python -c` só funciona de dentro de `backend`.
 - Swagger: http://127.0.0.1:8000/docs (F5 após mudanças; abrir o bloco certo da rota).
-- Banco: PostgreSQL `marmitas_db`, conexão via `DATABASE_URL` em `backend/.env` (no .gitignore).
+- Banco: PostgreSQL `marmitas_db`, conexão via `DATABASE_URL`.
+- `.env` fica na RAIZ do projeto (NÃO em backend/; corrigido em 03/12/2026), no .gitignore. Variáveis: `DATABASE_URL`, `WHATSAPP_LOJA` (só dígitos, 55 + DDD + número; vazio = site sem botão do WhatsApp). Mudou o .env -> reiniciar o servidor. Ao inspecionar, listar só os NOMES das variáveis, nunca os valores.
 - Uso o Beekeeper Studio; `psql` NÃO está no PATH. Passe SQL para eu colar (o Run só mostra o resultado da ÚLTIMA consulta; para ver várias, uma por vez).
 - O `--reload` do Uvicorn às vezes TRAVA no Windows quando vários arquivos mudam em sequência (log mostra "Reloading..." sem "Started server process" depois) e o processo antigo segue servindo código velho. Antes de pedir teste, conferir no log que o reload terminou; se travou, reiniciar o servidor. Causa provável: conexão aberta do Swagger no navegador. Prática adotada: deixar o servidor DESLIGADO durante as edições e subir um novo só na hora dos testes.
 - Ignorar avisos "LF will be replaced by CRLF". BOM na linha 1 de .py aparecendo como "-/+" no diff é inofensivo.
@@ -48,10 +49,11 @@ Atue como Software Architect + Technical Mentor. Estou aprendendo arquitetura en
 database/   init.sql, seeds.sql, 002_compras_assinatura.sql, 003_status_pagamento_compras.sql, 004_preco_itens_pedido.sql
 backend/app/
   database.py   engine, SessionLocal, Base, get_db
+  config.py     configurações lidas do .env (WHATSAPP_LOJA); lugar da futura chave de desligar assinaturas
   main.py       rotas
   models/       produto.py (Produto, PedidoAvulso, ItemPedidoAvulso), cliente.py, assinatura.py (Assinatura, EscolhaAssinante, CompraAssinatura)
   schemas/      pedido.py, assinatura.py
-  services/     cronograma.py, assinatura.py, pedido.py
+  services/     cronograma.py, assinatura.py, pedido.py, cliente.py (identificar_cliente pelo WhatsApp)
 ```
 - Não existe `__init__.py` (pacotes de namespace): não criar.
 - Imports RELATIVOS sempre (`from .models.cliente import Cliente` no main; `from ..database import Base` em models/schemas/services; `from .cronograma import ...` entre services). Nunca `from app...`.
@@ -99,11 +101,13 @@ Tabelas: produtos, clientes, pedidos_avulsos, itens_pedido_avulso, assinaturas, 
    - Lote fechado fica "concluído" quando todos os pedidos não cancelados estão Pagos E entregues (calculado).
    - Entrega: pode marcar entregue pedido Pendente (paga depois); Cancelado não pode ser entregue nem conta para concluir; pedido entregue NÃO pode ser cancelado (desfazer a entrega antes).
    - Produção conta Pagos e Pendentes separados por produto; Cancelados não entram.
+11. Desconto por quantidade (decidido em 03/12/2026): pedido com 5 marmitas ou mais (SOMANDO todos os sabores) -> marmita de 23,90 sai por 21,90 (8,37%; produto com outro preço recebe o mesmo percentual, arredondado em centavos). Frete sem desconto. Calculado SÓ no backend (constantes no topo de `services/pedido.py`); o site só exibe.
 
 ## O que já funciona (testado no Swagger) — NÃO quebrar
 - `GET /` -> Online
-- `GET /marmitas-ativas` -> produtos ativos do ciclo atual
-- `POST /pedidos` -> 201, Pendente, frete fixo 10.00, previsão de entrega, `valor_total` (preço gravado no item na hora da venda). Corpo: `{"cliente_id": 1, "itens": [{"produto_id": N, "quantidade": 2}]}` com N do ciclo ATUAL (ver GET /marmitas-ativas). Erros: 404 cliente; 404 produto; 422 produto inativo/fora do ciclo. Item inválido recusa o pedido inteiro (nada é gravado). Lógica em `services/pedido.py`.
+- `GET /marmitas-ativas` -> produtos ativos do ciclo atual + `pedidos_ate` (quinta) e `data_entrega` (segunda) do lote aberto
+- Site do cliente: http://127.0.0.1:8000/site/ (cardápio da semana, carrinho com prévia do desconto, formulário que lembra os dados no aparelho, envio do pedido; celular e computador)
+- `POST /pedidos` -> 201, Pendente, frete fixo 10.00, previsão de entrega, `valor_total` (preço gravado no item na hora da venda). Corpo (20A, 03/12/2026): `{"cliente": {"nome": "Ana", "whatsapp": "(51) 99999-0000", "rua": "Rua X", "numero": "10", "bairro": "Centro"}, "itens": [{"produto_id": N, "quantidade": 2}]}` com N do ciclo ATUAL (ver GET /marmitas-ativas). Cliente identificado pelo WhatsApp (guardado só com dígitos): não existe -> cadastra (cidade padrão Porto Alegre); existe -> atualiza nome e endereço (vale o último informado, decidido em 03/12/2026). Erros: 404 produto; 422 produto inativo/fora do ciclo; 422 sem itens, quantidade < 1, campo vazio, WhatsApp fora de 10-13 dígitos. Item inválido recusa o pedido inteiro (nem o cliente é gravado). Lógica em `services/pedido.py` + `services/cliente.py`.
 - `POST /assinaturas` -> `{"cliente_id": N, "plano_marmitas": 12}`. 201 Pendente com saldo 0 + compra Pendente; 409 já tem; 404 cliente; 422 plano.
 - `POST /assinaturas/{cliente_id}/escolhas` -> `{"produto_id": N, "quantidade": N}`. 201 com `{"escolha": {...}, "saldo_restante": N}`. Funciona também com renovação Pendente em aberto (usa as sobras). Erros conforme regra 8; nenhum erro desconta saldo.
 - `POST /assinaturas/{cliente_id}/renovacoes` -> `{"plano_marmitas": 12}`. 201 com a COMPRA Pendente (saldo/status não mudam); 409 se já há compra Pendente; 404 cliente/assinatura; 422 plano.
@@ -119,11 +123,11 @@ Tabelas: produtos, clientes, pedidos_avulsos, itens_pedido_avulso, assinaturas, 
 - Rotas de confirmar/cancelar são de ADMIN e ainda não têm login (ver pendência de segurança).
 
 ## Onde paramos (atualizado em 03/12/2026)
-RESUMO: blocos 14 a 17 CONCLUÍDOS e testados; 18a e 18b feitos. Foco mudou para a venda avulsa: 19A, 19B, 19C, bloco 19 CONCLUÍDO (19D = entrega + produção por lote; 19E = desfazer pagamento / reabrir). O site deve ir ao ar SEM assinatura no início (03/12/2026). Próximo: item 4 do roteiro (frontend do cliente), decidir a tecnologia comigo antes. Regras dos lotes na regra 10. Detalhes de cada passo antigo estão no `git log`.
+RESUMO: blocos 14 a 17 CONCLUÍDOS e testados; 18a e 18b feitos. Foco mudou para a venda avulsa: 19A, 19B, 19C, bloco 19 CONCLUÍDO (19D = entrega + produção por lote; 19E = desfazer pagamento / reabrir). O site deve ir ao ar SEM assinatura no início (03/12/2026). Bloco 20 (frontend do cliente) EM ANDAMENTO: bloco 20 CONCLUÍDO (site do cliente: cardápio, carrinho com desconto da regra 11, envio do pedido e botão do WhatsApp da loja). Próximo: item 5 do roteiro (login + painel de admin), decidir comigo antes; pendências de publicação logo abaixo. Regras dos lotes na regra 10. Detalhes de cada passo antigo estão no `git log`.
 
 Histórico curto:
 - Bloco 14 (renovação) e 15 (push): 18/11.
-- Bloco 16 (POST /pedidos): lógica movida para `services/pedido.py`; valida cliente (404) e cardápio atual (422).
+- Bloco 16 (POST /pedidos): lógica movida para `services/pedido.py`; valida cardápio atual (422). (A validação de cliente 404 saiu no 20A: cliente agora vem no corpo.)
 - Bloco 17 (pagamento das compras, regra 7): coluna `status_pagamento` (SQL 003), contratar com saldo 0, renovar só cria compra Pendente, rotas confirmar-pagamento e cancelar-compra (compartilham `_buscar_compra_pendente`). Testes finais 17g OK em 19/11: Encerrada renova e volta Ativa ao confirmar; escolha funciona com renovação em aberto; POST /pedidos 201. Clientes 2 e 3 (sobra do modelo antigo) marcados como Ativa no banco em 19/11.
 
 Roteiro combinado (18/11/2026), nesta ordem:
@@ -144,15 +148,24 @@ Roteiro combinado (18/11/2026), nesta ordem:
    - **19E (feito, 8f38e29 + 31d8090, testado):** `POST /pedidos/{pedido_id}/desfazer-pagamento` (Pago -> Pendente; entrega não muda) e `POST /pedidos/{pedido_id}/reabrir` (Cancelado -> Pendente; volta à produção no lote da sua data). 404; 409 com status atual. Teste pendente do 19D-4 feito: lote pago E entregue some da produção e volta ao desfazer. Assinatura ficou FORA do desfazer (decidido em 03/12/2026: saldo creditado pode já ter sido usado).
    - **Bloco 19 CONCLUÍDO em 03/12/2026.**
    - (Assinatura, se voltar a importar: `GET /compras-pendentes` com nome/WhatsApp, aprovado em 19/11.)
-4. Frontend começando pela parte do CLIENTE (cardápio da semana + fazer pedido), que não precisa de login. Decidir tecnologia comigo (HTML/JS simples ou React).
+4. **Bloco 20 (EM ANDAMENTO): frontend do CLIENTE** (cardápio da semana + fazer pedido), sem login. Decidido em 03/12/2026: HTML + CSS + JS simples (sem React, sem Node/build), servido pelo próprio FastAPI (mesma origem: sem CORS); site SEM assinatura; no fim, a página abre o WhatsApp do cliente (link wa.me) com a mensagem do pedido pronta para o WhatsApp DA LOJA (número fica numa configuração; ainda preciso informar).
+   - **20A (feito, 3312597 + c2aedd9 + 000292a + 8b358e5, testado):** `POST /pedidos` recebe `cliente` (nome, whatsapp, rua, numero, bairro) em vez de `cliente_id`; `services/cliente.py` com `identificar_cliente` (não faz commit); service de pedido valida TODOS os itens antes de mexer no cliente e grava tudo num commit. Schema: WhatsApp só dígitos (10-13), campos sem espaços nas pontas e não vazios, >= 1 item, quantidade >= 1. Saiu `PedidoClienteNaoEncontradoError`.
+   - **20B (feito, 1f5f24d + 56603e0, testado em 375px e 1280px):** pasta `frontend/` (index.html, estilo.css com cores em variáveis no `:root`, app.js) servida em http://127.0.0.1:8000/site/ via `app.mount("/site", StaticFiles(...))` no FIM do main.py (raiz `/` continua "Online"; decidir na publicação se o site vai para a raiz). `GET /marmitas-ativas` ganhou `pedidos_ate` e `data_entrega` (de `lote_aberto_atual()`; o JS não faz conta de calendário). JS monta o DOM só com `textContent` (nunca innerHTML com dados da API). Frontend não precisa reiniciar o Uvicorn (arquivos lidos do disco a cada pedido; F5 no navegador).
+   - Visual (cores, textos do topo) fica para DEPOIS, combinado em 03/12/2026: trocar as variáveis do `:root` em `frontend/estilo.css`.
+   - **20C-1 (feito, ce2e97e + 4ae028d, testado):** desconto por quantidade (regra 11) no `criar_pedido_avulso`: grava o preço COBRADO em `preco_unitario` (sem SQL novo; totais de produção/pendentes/confirmar continuam certos). `GET /marmitas-ativas` ganhou `valor_frete`, `desconto` {quantidade_minima, percentual} e `preco_com_desconto` em cada produto (lista montada explicitamente no main.py).
+   - **20C-2 (feito, 7954994, testado no navegador em 375px + pedido real nº 22, cancelado):** carrinho (contador − 0 + em cada cartão, barra fixa no rodapé com total e prévia do desconto) + aviso "A partir de 5 marmitas, cada uma sai por R$ 21,90" + formulário (nome, WhatsApp, rua, número, bairro) + enviar pedido. Decidido em 03/12/2026: SEM pedido mínimo; LEMBRAR os dados do cliente no aparelho (localStorage); botão travado durante o envio; erros em português claro; sucesso mostra nº do pedido e total DEVOLVIDO pela API. Três "telas" na mesma página (tela-cardapio / tela-finalizar / tela-sucesso, trocadas por `mostrarTela`); valores da prévia em centavos inteiros; localStorage com chave `marmitasDoBen.cliente` (try/catch: funciona sem). Não testados (difíceis de provocar): erro "marmita saiu do cardápio" na virada de quinta e erro de rede.
+   - Como testar telas no navegador sem clicar: página temporária `frontend/_teste.html` com iframe do /site/ que clica sozinha + prints do Edge headless (`msedge --headless=new --screenshot`); APAGAR depois, nunca commitar. Headless não abre janela com menos de ~500px: usar iframe de 375px.
+   - **20D (feito, 5573b8b + fcad41d + addf1a0, testado):** `backend/app/config.py` lê `WHATSAPP_LOJA` do .env; `GET /marmitas-ativas` devolve `whatsapp_loja` (null se vazio). Tela de sucesso: botão verde "Enviar pedido pelo WhatsApp" -> `https://wa.me/<numero>?text=...` com nº do pedido, itens, total (da API), entrega, nome e endereço. Sem número -> sem botão.
+   - **Bloco 20 CONCLUÍDO em 03/12/2026** (o cliente já faz o pedido inteiro pelo site). Visual (cores) fica para depois.
 5. Painel de admin junto com o login.
 - Antes de publicar (decidido em 03/12/2026): o site vai ao ar SEM assinatura no início. Desligar as rotas `/assinaturas` na API publicada (religáveis por configuração), não apagar o código. Decidir o "como" na hora de publicar.
 - Pendência de segurança (OBRIGATÓRIA antes de publicar na internet): rotas de admin (confirmar/cancelar de assinatura e de pedido, desfazer pagamento/reabrir, marcar/desfazer entrega, GET /pedidos-pendentes com WhatsApp dos clientes, GET /producao-da-semana com nomes) não têm login.
 - Talvez: rota para encerrar assinatura Ativa (Ativa -> Encerrada), se eu quiser.
-- Talvez: rota para cadastrar cliente (hoje só direto no banco).
+- (Resolvido no 20A: o cliente é cadastrado pelo próprio POST /pedidos.)
+- Limitação conhecida (20A): dois PRIMEIROS pedidos simultâneos com o mesmo WhatsApp novo -> o segundo dá 500 (violação do UNIQUE). Raro; tratar se acontecer.
 - Limpeza opcional: import `calcular_data_entrega_pedido` sem uso no main.py.
 
-Dados de teste em 19/11/2026 (conferir no banco): todas as assinaturas Ativa — cliente 1 = plano 20, saldo 52; cliente 2 = plano 12, saldo 24 (renovou e pagou no teste do 18a); cliente 3 = plano 20, saldo 32; cliente 4 ("Cliente Teste 4", criado direto no banco) = plano 12, saldo 12. compras_assinatura: 11 linhas, nenhuma Pendente. Pedidos avulsos (19/11, fim da sessão): pedido 1 = Pago, pedido 2 = Cancelado, os demais (3 em diante, 14 pedidos) Pendentes; todos de teste.
+Dados de teste em 19/11/2026 (conferir no banco): todas as assinaturas Ativa — cliente 1 = plano 20, saldo 52; cliente 2 = plano 12, saldo 24 (renovou e pagou no teste do 18a); cliente 3 = plano 20, saldo 32; cliente 4 ("Cliente Teste 4", criado direto no banco) = plano 12, saldo 12. compras_assinatura: 11 linhas, nenhuma Pendente. Pedidos avulsos (19/11, fim da sessão): pedido 1 = Pago, pedido 2 = Cancelado, os demais (3 em diante, 14 pedidos) Pendentes; todos de teste. Em 03/12/2026 (teste do 20A): cliente 5 "Cliente Teste Site" (51900000005, Rua B 22, Bom Fim) e pedidos 17 e 18 dele, ambos Cancelados; pedidos 19, 20 e 21 (teste do desconto, 20C-1), 22 (teste do site, 20C-2), 23 (teste do Eduardo pelo site, cliente "Eduardo Etchepare") e 24 (teste do 20D) também Cancelados.
 
 ## Pendências conhecidas (NÃO mexer sem eu pedir)
 1. `database/init.sql` desatualizado: falta coluna `ciclo_cardapio` em produtos; `produtos.ativo` DEFAULT FALSE no SQL vs default=True no modelo. Resolver com SQL complementar (padrão 00N_*.sql).
