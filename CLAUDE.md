@@ -70,6 +70,8 @@ Tabelas: produtos, clientes, pedidos_avulsos, itens_pedido_avulso, assinaturas, 
 - **assinaturas**: id, cliente_id (INT NOT NULL UNIQUE, FK clientes ON DELETE CASCADE), plano_marmitas INT NOT NULL, saldo_restante INT NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'Pendente', data_inicio TIMESTAMP. Um cliente tem no máximo UMA assinatura; renovar NÃO cria outra: gera uma compra, e o saldo é creditado na mesma linha quando o pagamento é confirmado.
 - **escolhas_assinante**: id, cliente_id (FK clientes ON DELETE CASCADE), produto_id (FK produtos, sem ondelete), quantidade INT NOT NULL DEFAULT 1, data_escolha. NÃO tem assinatura_id/status/ciclo/data de entrega. Relação com assinatura é indireta via cliente_id: NÃO criar relacionamento direto Assinatura -> EscolhaAssinante.
 - **compras_assinatura**: id, cliente_id (FK ON DELETE CASCADE), plano_marmitas, data_compra, status_pagamento ('Pendente' | 'Paga' | 'Cancelada', adicionada em `003_status_pagamento_compras.sql`). Uma linha por compra de plano (inicial e cada renovação). No máximo UMA compra Pendente por cliente (índice único parcial). Pagamento continua manual: eu confirmo pela API.
+- **pedidos_avulsos.entregue_em** (TIMESTAMP NULL, `005_entrega_pedidos.sql`, 03/12/2026): NULL = não entregue; preenchido = quando foi entregue. Entrega é separada do pagamento.
+- Fuso do banco: `SHOW timezone` = America/Sao_Paulo (conferido em 03/12/2026): `data_pedido` já está no horário de Brasília.
 - Produtos (todos ativos): ids 1-4 = ciclo 1, ids 5-8 = ciclo 2.
 
 ## Regras de negócio
@@ -90,6 +92,13 @@ Tabelas: produtos, clientes, pedidos_avulsos, itens_pedido_avulso, assinaturas, 
    - Confirmar/cancelar sem compra Pendente -> 409.
    - Compras anteriores a esta regra foram marcadas como Paga (o saldo delas já tinha sido somado).
 8. Mapeamento de erros: 404 cliente/assinatura/produto inexistente; 409 conflito de estado (assinatura não Ativa ao escolher; já existe compra Pendente ao renovar; não há compra Pendente ao confirmar/cancelar; cliente já tem assinatura); 422 produto inativo/fora do ciclo; 422 quantidade > saldo; 422 dados inválidos (Pydantic).
+9. TODA AÇÃO DE ADMIN PRECISA TER COMO DESFAZER (decidido em 03/12/2026): "cliquei errado" não pode ser definitivo. Pedido avulso: confirmar-pagamento <-> desfazer-pagamento; cancelar <-> reabrir; marcar-entregue <-> desfazer-entrega. Exceção consciente: ações da assinatura (confirmar/cancelar compra) não têm desfazer.
+10. Lotes de produção do pedido avulso (decidido em 03/12/2026):
+   - Lote = pedidos de sexta 00:00 até quinta 23:59 (fuso SP), entregues na segunda seguinte (entrega - 10 dias até entrega - 4 dias). Mesmo ciclo de cardápio. Calculado pelas datas, NÃO é tabela.
+   - Sempre existe um lote ABERTO (recebendo pedidos); quinta 23:59 ele FECHA e vai para produção.
+   - Lote fechado fica "concluído" quando todos os pedidos não cancelados estão Pagos E entregues (calculado).
+   - Entrega: pode marcar entregue pedido Pendente (paga depois); Cancelado não pode ser entregue nem conta para concluir; pedido entregue NÃO pode ser cancelado (desfazer a entrega antes).
+   - Produção conta Pagos e Pendentes separados por produto; Cancelados não entram.
 
 ## O que já funciona (testado no Swagger) — NÃO quebrar
 - `GET /` -> Online
@@ -103,11 +112,14 @@ Tabelas: produtos, clientes, pedidos_avulsos, itens_pedido_avulso, assinaturas, 
 - `GET /assinaturas/{cliente_id}` -> 200 `{"assinatura": {...}, "compra_pendente": {...} | null}`; 404 cliente/assinatura.
 - `GET /assinaturas/{cliente_id}/compras` -> 200 lista de compras, mais recente primeiro; 404 cliente/assinatura.
 - `GET /pedidos-pendentes` (admin) -> 200 lista de pedidos avulsos Pendentes, mais antigo primeiro, com cliente, itens, status e valor_total; `[]` se não houver.
-- `POST /pedidos/{pedido_id}/confirmar-pagamento` e `POST /pedidos/{pedido_id}/cancelar` (admin, sem corpo) -> 200 com o pedido (Pago / Cancelado); 404 pedido; 409 se não está Pendente.
+- `POST /pedidos/{pedido_id}/confirmar-pagamento` e `POST /pedidos/{pedido_id}/cancelar` (admin, sem corpo) -> 200 com o pedido (Pago / Cancelado); 404 pedido; 409 se não está Pendente; cancelar pedido entregue -> 409.
+- `POST /pedidos/{pedido_id}/marcar-entregue` e `POST /pedidos/{pedido_id}/desfazer-entrega` (admin, sem corpo) -> 200 com o pedido (`entregue_em` preenchido / vazio); 404 pedido; 409 Cancelado, já entregue (marcar) ou não entregue (desfazer).
+- `POST /pedidos/{pedido_id}/desfazer-pagamento` (Pago -> Pendente) e `POST /pedidos/{pedido_id}/reabrir` (Cancelado -> Pendente) (admin, sem corpo) -> 200 com o pedido; 404 pedido; 409 com o status atual.
+- `GET /producao-da-semana` (admin) -> 200 lista de lotes (regra 10), mais antigo primeiro: lote aberto + fechados não concluídos. Cada lote: data_entrega, pedidos_de, pedidos_ate (quinta), situacao (Aberto/Fechado), resumo (contagem de PEDIDOS: pedidos/pagos/pendentes/entregues), produtos (MARMITAS: pagas/pendentes/total) e pedidos (pedido_id, cliente_nome, status_pagamento, entregue_em). Cancelados não entram.
 - Rotas de confirmar/cancelar são de ADMIN e ainda não têm login (ver pendência de segurança).
 
-## Onde paramos (atualizado em 19/11/2026)
-RESUMO: blocos 14 a 17 CONCLUÍDOS e testados; 18a e 18b feitos. Foco mudou para a venda avulsa: 19A, 19B e 19C feitos; próximo é o 19D (GET /producao-da-semana, decidir antes o que conta como "semana"). Detalhes de cada passo antigo estão no `git log`.
+## Onde paramos (atualizado em 03/12/2026)
+RESUMO: blocos 14 a 17 CONCLUÍDOS e testados; 18a e 18b feitos. Foco mudou para a venda avulsa: 19A, 19B, 19C, bloco 19 CONCLUÍDO (19D = entrega + produção por lote; 19E = desfazer pagamento / reabrir). O site deve ir ao ar SEM assinatura no início (03/12/2026). Próximo: item 4 do roteiro (frontend do cliente), decidir a tecnologia comigo antes. Regras dos lotes na regra 10. Detalhes de cada passo antigo estão no `git log`.
 
 Histórico curto:
 - Bloco 14 (renovação) e 15 (push): 18/11.
@@ -120,15 +132,22 @@ Roteiro combinado (18/11/2026), nesta ordem:
    - **18a (feito, 394ada8 + 14441d0, testado):** `GET /assinaturas/{cliente_id}` -> `{"assinatura": {...}, "compra_pendente": {...} | null}`. Service `consultar_assinatura` (só leitura). Extraído `_consultar_compra_pendente`, usado também por renovar e `_buscar_compra_pendente` (renovar/confirmar retestados).
    - **18b (feito, e500aa5, testado):** `GET /assinaturas/{cliente_id}/compras` -> lista de compras (mais recente primeiro; desempate por id). Service `listar_compras` (só leitura). 404 cliente/assinatura.
    - **MUDANÇA DE FOCO (19/11/2026):** a assinatura não vendeu nenhuma na prática; o foco agora é a VENDA AVULSA. O código de assinatura fica como está (funciona, testado), sem investir mais. 18c (`GET /compras-pendentes`) e 18d saíram da fila e viraram o bloco 19.
-3. **Bloco 19 (EM ANDAMENTO): pedido avulso completo**, nesta ordem:
+3. **Bloco 19 (CONCLUÍDO em 03/12/2026): pedido avulso completo**, nesta ordem:
    - **19A (feito, b283a43 + 5e1c9f1 + ec54786, testado):** SQL 004 executado (coluna `preco_unitario` NOT NULL em itens_pedido_avulso; itens antigos, todos de teste, receberam o preço atual). Service copia `produto.preco` para o item e soma o total em Decimal (frete virou `Decimal("10.00")`: dinheiro nunca em float). `POST /pedidos` devolve `"valor_total"` (string, ex.: "57.80").
    - **19B (feito, ab48bae + 41afa10, testado):** `GET /pedidos-pendentes` (admin, sem login) -> lista do mais antigo para o mais novo, com cliente (id, nome, whatsapp), itens (produto_nome, quantidade, preco_unitario), valor_frete e valor_total (calculado pelo preço gravado no item). Service `listar_pedidos_pendentes` com `selectinload` (evita uma consulta por pedido); devolve dataclasses `PedidoPendente`/`ItemPendente`.
    - **19C (feito, bad324d + 2c24a22, testado):** `POST /pedidos/{pedido_id}/confirmar-pagamento` (Pendente -> Pago) e `POST /pedidos/{pedido_id}/cancelar` (Pendente -> Cancelado), admin, sem corpo, 200 com o pedido. 404 pedido inexistente; 409 se não está Pendente (mensagem mostra o status atual). Decidido em 19/11: status no masculino ("Pago"/"Cancelado", é o pedido); pedido Pago NÃO pode ser cancelado (devolução seria outro fluxo, futuro). Schema renomeado para `PedidoDetalheSchema` (+ `status_pagamento`); service com `_montar_detalhe` (total pelo preço do item) e `_buscar_pedido_pendente` (trava com with_for_update).
-   - **19D (PRÓXIMO):** `GET /producao-da-semana` (o que cozinhar, foco nos avulsos). ANTES: decidir comigo o que conta como "semana".
+   - **19D (EM ANDAMENTO): entrega + produção por lote** (regras 9 e 10, decididas em 03/12/2026):
+     - **19D-1 (feito, 75ce539 + 2cb14d5, testado):** SQL 005 executado (coluna `entregue_em`) e model `PedidoAvulso.entregue_em`. GET /pedidos-pendentes segue 200.
+     - **19D-2 (feito, b508e2a + c9c076d + 9da3b42, testado):** `POST /pedidos/{pedido_id}/marcar-entregue` e `POST /pedidos/{pedido_id}/desfazer-entrega` (admin). 404 pedido; 409 Cancelado / já entregue / não entregue. Cancelar pedido entregue -> 409. Service com `_buscar_pedido_travado` (usado pelas 4 ações). `entregue_em` na resposta de todas as rotas de admin de pedido.
+     - **19D-3 (feito, 2678807, testado com datas fixas):** `cronograma.py` ganhou `calcular_data_entrega(momento)` (regra antiga para qualquer data; `calcular_data_entrega_pedido()` passou a chamá-la), `Lote` (data_entrega, inicio = sexta 00:00, fim = sexta seguinte 00:00 EXCLUSIVO, `ultimo_dia` = quinta), `lote_da_entrega(data)` (só segunda) e `lote_aberto_atual()`. Consulta: `data_pedido >= inicio AND data_pedido < fim`.
+     - **19D-4 (feito, f49e381 + b579be0 + 4f3534f, testado):** `GET /producao-da-semana` -> lote aberto + lotes fechados ainda não concluídos. Service `listar_producao` (2 consultas; cada pedido vai para o lote de `calcular_data_entrega(data_pedido)`). NÃO testado ainda: lote sumir ao ser concluído (exige pagar/cancelar, sem volta até o 19E) -> testar no 19E.
+   - **19E (feito, 8f38e29 + 31d8090, testado):** `POST /pedidos/{pedido_id}/desfazer-pagamento` (Pago -> Pendente; entrega não muda) e `POST /pedidos/{pedido_id}/reabrir` (Cancelado -> Pendente; volta à produção no lote da sua data). 404; 409 com status atual. Teste pendente do 19D-4 feito: lote pago E entregue some da produção e volta ao desfazer. Assinatura ficou FORA do desfazer (decidido em 03/12/2026: saldo creditado pode já ter sido usado).
+   - **Bloco 19 CONCLUÍDO em 03/12/2026.**
    - (Assinatura, se voltar a importar: `GET /compras-pendentes` com nome/WhatsApp, aprovado em 19/11.)
 4. Frontend começando pela parte do CLIENTE (cardápio da semana + fazer pedido), que não precisa de login. Decidir tecnologia comigo (HTML/JS simples ou React).
 5. Painel de admin junto com o login.
-- Pendência de segurança (OBRIGATÓRIA antes de publicar na internet): rotas de admin (confirmar/cancelar de assinatura e de pedido, GET /pedidos-pendentes com WhatsApp dos clientes) não têm login.
+- Antes de publicar (decidido em 03/12/2026): o site vai ao ar SEM assinatura no início. Desligar as rotas `/assinaturas` na API publicada (religáveis por configuração), não apagar o código. Decidir o "como" na hora de publicar.
+- Pendência de segurança (OBRIGATÓRIA antes de publicar na internet): rotas de admin (confirmar/cancelar de assinatura e de pedido, desfazer pagamento/reabrir, marcar/desfazer entrega, GET /pedidos-pendentes com WhatsApp dos clientes, GET /producao-da-semana com nomes) não têm login.
 - Talvez: rota para encerrar assinatura Ativa (Ativa -> Encerrada), se eu quiser.
 - Talvez: rota para cadastrar cliente (hoje só direto no banco).
 - Limpeza opcional: import `calcular_data_entrega_pedido` sem uso no main.py.
