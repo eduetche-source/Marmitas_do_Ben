@@ -62,6 +62,11 @@ from .services.pedido import (
     cancelar_pedido,
     PedidoNaoEncontradoError,
     PedidoNaoPendenteError,
+    marcar_pedido_entregue,
+    desfazer_entrega_pedido,
+    PedidoCanceladoError,
+    PedidoJaEntregueError,
+    PedidoNaoEntregueError,
 )
 
 app = FastAPI(title="Marmitas do Ben API")
@@ -132,6 +137,32 @@ def criar_cancelamento_pedido(pedido_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail=f"Pedido com ID {pedido_id} não encontrado.")
     except PedidoNaoPendenteError as erro:
         raise HTTPException(status_code=409, detail=f"O pedido não está aguardando pagamento (status atual: {erro.status_atual}).")
+    except PedidoJaEntregueError:
+        raise HTTPException(status_code=409, detail="O pedido já foi entregue. Desfaça a entrega antes de cancelar.")
+
+
+# Rota de ADMIN (ainda sem login).
+@app.post("/pedidos/{pedido_id}/marcar-entregue", response_model=PedidoDetalheSchema)
+def criar_marcacao_entrega(pedido_id: int, db: Session = Depends(get_db)):
+    try:
+        return marcar_pedido_entregue(db, pedido_id)
+    except PedidoNaoEncontradoError:
+        raise HTTPException(status_code=404, detail=f"Pedido com ID {pedido_id} não encontrado.")
+    except PedidoCanceladoError:
+        raise HTTPException(status_code=409, detail="Pedido cancelado não pode ser entregue.")
+    except PedidoJaEntregueError:
+        raise HTTPException(status_code=409, detail="O pedido já está marcado como entregue.")
+
+
+# Rota de ADMIN (ainda sem login).
+@app.post("/pedidos/{pedido_id}/desfazer-entrega", response_model=PedidoDetalheSchema)
+def criar_desfazer_entrega(pedido_id: int, db: Session = Depends(get_db)):
+    try:
+        return desfazer_entrega_pedido(db, pedido_id)
+    except PedidoNaoEncontradoError:
+        raise HTTPException(status_code=404, detail=f"Pedido com ID {pedido_id} não encontrado.")
+    except PedidoNaoEntregueError:
+        raise HTTPException(status_code=409, detail="O pedido não está marcado como entregue.")
 
 
 @app.post("/assinaturas", status_code=201, response_model=AssinaturaResponseSchema)
