@@ -1,7 +1,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
@@ -24,6 +24,30 @@ STATUS_PAGAMENTO_PAGO = "Pago"
 STATUS_PAGAMENTO_CANCELADO = "Cancelado"
 # Decimal (e nao float) para somar com os precos sem erro de arredondamento.
 VALOR_FRETE = Decimal("10.00")
+
+# Desconto por quantidade (decidido em 03/12/2026): a partir de 5 marmitas no
+# mesmo pedido (somando todos os sabores), a marmita de 23,90 sai por 21,90.
+# O percentual sai desses dois precos: produto com outro preco recebe o mesmo
+# percentual. Frete sem desconto. Mudar a promocao = mudar estes numeros.
+QUANTIDADE_MINIMA_DESCONTO = 5
+PRECO_REFERENCIA = Decimal("23.90")
+PRECO_REFERENCIA_COM_DESCONTO = Decimal("21.90")
+CENTAVOS = Decimal("0.01")
+
+
+def preco_com_desconto(preco: Decimal) -> Decimal:
+    """Preco unitario com o desconto por quantidade, arredondado em centavos."""
+    # Multiplica antes de dividir: 23,90 * 21,90 / 23,90 da 21,90 exato.
+    return (preco * PRECO_REFERENCIA_COM_DESCONTO / PRECO_REFERENCIA).quantize(
+        CENTAVOS, rounding=ROUND_HALF_UP
+    )
+
+
+def percentual_desconto() -> Decimal:
+    """Percentual do desconto (ex.: 8.37), para exibir no site."""
+    return ((1 - PRECO_REFERENCIA_COM_DESCONTO / PRECO_REFERENCIA) * 100).quantize(
+        CENTAVOS, rounding=ROUND_HALF_UP
+    )
 
 
 class PedidoError(Exception):
@@ -119,6 +143,10 @@ def criar_pedido_avulso(db: Session, dados_cliente, itens: list) -> ResultadoPed
     valor_total = VALOR_FRETE
     itens_pedido = []
 
+    # Desconto por quantidade: conta todas as marmitas do pedido.
+    total_marmitas = sum(item.quantidade for item in itens)
+    aplicar_desconto = total_marmitas >= QUANTIDADE_MINIMA_DESCONTO
+
     # 1) Valida todos os itens ANTES de mexer no cliente: item invalido
     #    recusa o pedido inteiro e nada e gravado.
     for item in itens:
@@ -129,16 +157,17 @@ def criar_pedido_avulso(db: Session, dados_cliente, itens: list) -> ResultadoPed
         if not produto.ativo or produto.ciclo_cardapio != ciclo_atual:
             raise PedidoProdutoForaDoCicloError(item.produto_id)
 
-        # O preco e copiado para o item: mudar o preco do produto depois
-        # nao altera o valor deste pedido.
+        # O preco COBRADO e copiado para o item (ja com desconto, se houver):
+        # mudar o preco do produto ou a promocao depois nao altera este pedido.
+        preco_unitario = preco_com_desconto(produto.preco) if aplicar_desconto else produto.preco
         itens_pedido.append(
             ItemPedidoAvulso(
                 produto_id=item.produto_id,
                 quantidade=item.quantidade,
-                preco_unitario=produto.preco,
+                preco_unitario=preco_unitario,
             )
         )
-        valor_total += produto.preco * item.quantidade
+        valor_total += preco_unitario * item.quantidade
 
     # 2) Cliente pelo WhatsApp: cadastra ou atualiza o endereco.
     cliente = identificar_cliente(
